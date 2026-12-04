@@ -113,3 +113,32 @@ describe("Besuchstipps zusammenfassen", () => {
     expect([g[0].seen, g[0].of, g[0].level]).toEqual([8, 16, "schwach"]);
   });
 });
+
+describe("Nacht für Nacht an einem Standort", () => {
+  it("ordnet Abstellungen der Nacht, dem Samstag und dem Wochenende zu; Doppelzug einmal", async () => {
+    const { stationPeriods } = await import("./stablingProfile");
+    const hb = [
+      // Do 17.12. → Fr 18.12.: Doppelzug 7177, getrennt abgeholt, und ein zweiter Zug
+      E("Herrenberg", "2026-12-17T23:46", "2026-12-18T05:12", ["423 323"], { train_number: "7177", service_date: "2026-12-17" }),
+      E("Herrenberg", "2026-12-17T23:46", "2026-12-18T07:40", ["423 344"], { train_number: "7177", service_date: "2026-12-17" }),
+      E("Herrenberg", "2026-12-18T00:14", "2026-12-18T04:50", ["430 057"], { train_number: "7179", service_date: "2026-12-17" }),
+      // Sa 19.12. 20:10 abgestellt, steht den ganzen Sonntag, Mo 21.12. 04:30 los
+      E("Herrenberg", "2026-12-19T20:10", "2026-12-21T04:30", ["430 101"], { train_number: "7191", service_date: "2026-12-19" }),
+      // Fr → Sa nach Mitternacht (Betriebstag Freitag): zählt zur Nacht, nicht zum Samstag
+      E("Herrenberg", "2026-12-19T01:19", "2026-12-19T05:16", ["430 016"], { train_number: "7179", service_date: "2026-12-18" }),
+      // Sa 19.12. mittags kurz
+      E("Herrenberg", "2026-12-19T11:00", "2026-12-19T13:00", ["430 202"], { train_number: "7150", service_date: "2026-12-19" }),
+    ];
+    const now = Date.parse(Z("2026-12-21T12:00"));
+    const from = Date.parse(Z("2026-12-15T00:00"));
+    const nights = stationPeriods(toStays(hb), "naechte", from, now);
+    const thu = nights.find((n) => n.day === "2026-12-17")!;
+    expect(thu.trains.map((t) => [t.train, t.stays.length])).toEqual([["7177", 2], ["7179", 1]]);
+    expect(nights.find((n) => n.day === "2026-12-18")!.trains.map((t) => t.train)).toEqual(["7179"]);
+    const sat = stationPeriods(toStays(hb), "samstag", from, now);
+    expect(sat[0].trains.map((t) => t.train)).toEqual(["7150", "7191"]);
+    const we = stationPeriods(toStays(hb), "wochenende", from, now);
+    // 7150 kam schon vor Samstagmittag und war wieder weg: gehört nicht zum Wochenende
+    expect(we[0].trains.map((t) => [t.train, t.allSunday])).toEqual([["7191", true]]);
+  });
+});

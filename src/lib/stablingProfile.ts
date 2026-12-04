@@ -380,3 +380,75 @@ export function groupWindowText(g: TipGroup): string {
   if (g.from >= 1440) return `${days}, in der Nacht danach ${hhmm(g.from)}–${hhmm(g.to)} Uhr`;
   return `${days} ${hhmm(g.from)}–${hhmm(g.to)} Uhr${g.to > 1440 ? " (bis zum nächsten Morgen)" : ""}`;
 }
+
+// ------------------------------------------------------------------ Nacht für Nacht (Standort)
+
+export type PeriodKind = "naechte" | "samstag" | "wochenende";
+
+export interface PeriodTrain {
+  /** gleicher Betriebstag und gleiche Zugnummer = ein Zug (Doppelzüge zusammen) */
+  key: string;
+  train: string | null;
+  line: string;
+  /** Abstellungen dieses Zuges (je getrennt abgeholter Fahrzeuggruppe eine), nach Ankunft sortiert */
+  stays: Stay[];
+  start: number;
+  /** stand nachweislich von Sonntagfrüh (spätestens 06:00) bis Montag 00:00 (nur Wochenende) */
+  allSunday: boolean;
+}
+
+export interface Period {
+  /** Kalendertag des Abends (Nächte) bzw. Samstag */
+  day: string;
+  from: number;
+  to: number;
+  trains: PeriodTrain[];
+}
+
+const H = 3_600_000;
+
+/** Zeitfenster für die Anzeige: Nacht D 18:00 → D+1 08:00 · Samstag 00:00–24:00 · Wochenende Sa 12:00 → Mo 08:00 */
+export function periodWindow(kind: PeriodKind, day: string): [number, number] {
+  if (kind === "naechte") return [dayStart(day) + 18 * H, dayStart(addDays(day, 1)) + 8 * H];
+  if (kind === "samstag") return [dayStart(day), dayStart(addDays(day, 1))];
+  return [dayStart(day) + 12 * H, dayStart(addDays(day, 2)) + 8 * H];
+}
+
+/**
+ * Was stand in welcher Nacht bzw. an welchem Wochenende an einem Standort, neueste zuerst.
+ * Nächte: wer zwischen 18:00 und 08:00 dort stand (Abende Montag bis Freitag). Samstag: Betriebstag Samstag (die Nacht
+ * Fr → Sa gehört zum Freitag). Wochenende: am Samstag ab 12:00 oder am Sonntag abgestellt (Betriebstag), oft bis Montag.
+ * Unbekannte Abholung zählt nur zum Zeitpunkt der Ankunft, damit ein Zug nicht in spätere Nächte rutscht.
+ */
+export function stationPeriods(stays: Stay[], kind: PeriodKind, from: number, now: number): Period[] {
+  const out: Period[] = [];
+  const until = (s: Stay) => (s.end != null ? s.end : s.endKind === "ongoing" ? Math.max(s.start, now) : s.start);
+  for (let d = dayKey(now); dayStart(addDays(d, 1)) > from; d = addDays(d, -1)) {
+    const wd = weekdayOf(d);
+    if (kind === "naechte" ? wd > 5 : wd !== 6) continue;
+    const [a, b] = periodWindow(kind, d);
+    if (a > now) continue;
+    // Betriebstag: Fahrten nach Mitternacht gehören zum Vortag (die Nacht Fr → Sa zählt nicht zum Samstag)
+    const sd = (s: Stay) => s.entry.service_date || dayKey(s.start);
+    const sun = addDays(d, 1);
+    const hits = stays.filter((s) =>
+      kind === "samstag"
+        ? sd(s) === d
+        : kind === "wochenende"
+          ? (sd(s) === d || sd(s) === sun) && s.start >= a
+          : s.start < b && (until(s) > a || (s.start >= a && s.start < b)),
+    );
+    const trains = new Map<string, PeriodTrain>();
+    for (const s of [...hits].sort((x, y) => x.start - y.start)) {
+      const k = s.entry.train_number ? `${s.entry.service_date}|${s.entry.train_number}` : s.key;
+      const t = trains.get(k) ?? { key: k, train: s.entry.train_number || null, line: s.entry.line_id, stays: [], start: s.start, allSunday: false };
+      t.stays.push(s);
+      trains.set(k, t);
+    }
+    const sunAt = dayStart(sun);
+    const monAt = dayStart(addDays(d, 2));
+    for (const t of trains.values()) t.allSunday = kind === "wochenende" && t.stays.some((s) => s.start <= sunAt + 6 * H && s.endKind !== "upper" && until(s) >= monAt);
+    out.push({ day: d, from: a, to: b, trains: [...trains.values()].sort((x, y) => x.start - y.start) });
+  }
+  return out;
+}

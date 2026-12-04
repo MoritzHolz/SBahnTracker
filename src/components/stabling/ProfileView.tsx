@@ -21,8 +21,13 @@ import {
   type Profile,
   type Reliability,
   type Target,
+  periodWindow,
+  stationPeriods,
+  type Period,
+  type PeriodKind,
   type TipGroup,
 } from "@/lib/stablingProfile";
+import { LineBadge } from "@/components/ui/Badges";
 import { fmtTime } from "@/lib/time";
 import { blockBackground, blockRing, C, durationText, endText, Legend, MarkButton, startText, TransferMark, Vehicles, type ViewProps } from "./shared";
 
@@ -160,6 +165,7 @@ export function ProfileView(p: ViewProps) {
       </div>
 
       <Summary prof={prof} {...p} />
+      {target.kind === "ort" && <NightsSection prof={prof} {...p} />}
       {tipProf && <TipCard tips={tips} prof={tipProf} />}
       <DayStrips prof={prof} {...p} />
       <WeekdayRow prof={prof} />
@@ -553,3 +559,149 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-[13px] text-muted">{children}</p>;
 }
 
+// ------------------------------------------------------------------ Nacht für Nacht (Standort)
+
+const PERIOD_TABS: [PeriodKind, string][] = [
+  ["naechte", "Nächte Mo–Fr"],
+  ["samstag", "Samstag"],
+  ["wochenende", "Wochenende Sa → Mo"],
+];
+const PERIOD_HINT: Record<PeriodKind, string> = {
+  naechte: "Jede Nacht von 18:00 bis 08:00 Uhr am nächsten Morgen: welche Züge dort standen, wann sie abgestellt wurden und wann sie wieder losfuhren.",
+  samstag: "Alle Züge, die am Samstag abgestellt wurden. Die Nacht von Freitag auf Samstag zählt noch zum Freitag (Betriebstag).",
+  wochenende: "Am Samstag ab 12 Uhr oder am Sonntag abgestellt, mit Abfahrt, oft erst am Montag. Viele stehen den ganzen Sonntag.",
+};
+
+const short = (day: string) => `${WEEKDAYS_SHORT[weekdayOf(day) - 1]} ${fmtDay(`${day}T12:00:00Z`).slice(3)}`;
+function periodTitle(kind: PeriodKind, pd: Period): string {
+  if (kind === "naechte") return `${short(pd.day)} → ${short(addDays(pd.day, 1))}`;
+  if (kind === "samstag") return `Samstag ${fmtDay(`${pd.day}T12:00:00Z`).slice(3)}`;
+  return `Sa ${fmtDay(`${pd.day}T12:00:00Z`).slice(3)} → Mo ${fmtDay(`${addDays(pd.day, 2)}T12:00:00Z`).slice(3)}`;
+}
+
+function NightsSection({ prof, now, marks, lineStyle, select, selected, recentStays }: ViewProps & { prof: Profile }) {
+  const [kind, setKind] = useState<PeriodKind>("naechte");
+  /** nur eine bestimmte Nacht der Woche (Abend 1 = Montag), 0 = alle */
+  const [wd, setWd] = useState(0);
+  const here = useMemo(() => recentStays.filter((s) => s.station === prof.target.id), [recentStays, prof.target.id]);
+  const all = useMemo(() => stationPeriods(here, kind, prof.from, now), [here, kind, prof.from, now]);
+  /** kurze Halte (sicher unter 2 h) ausblenden, z. B. Wenden tagsüber */
+  const [hideShort, setHideShort] = useState(false);
+  const isShort = (x: Stay) => (x.endKind === "exact" || x.endKind === "upper") && x.end! - x.start < 2 * 3_600_000;
+  const periods = (kind === "naechte" && wd ? all.filter((x) => weekdayOf(x.day) === wd) : all).map((pd) =>
+    hideShort ? { ...pd, trains: pd.trains.filter((t) => !t.stays.every(isShort)) } : pd,
+  );
+  const seg = (on: boolean) => `rounded-md px-3 py-2 text-[13px] compact:py-2.5 ${on ? "bg-white/[0.1] font-medium text-fg" : "text-muted hover:text-fg"}`;
+
+  return (
+    <section aria-labelledby="nights-h">
+      <h2 id="nights-h" className="text-[15px] font-semibold">Wann wird hier abgestellt und wann fährt er wieder los?</h2>
+      <div role="group" aria-label="Zeitraum wählen" className="mt-2 flex flex-wrap gap-1 rounded-lg border border-line p-1 sm:inline-flex">
+        {PERIOD_TABS.map(([k, l]) => (
+          <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)} className={`${seg(kind === k)} max-sm:flex-1`}>
+            {l}
+          </button>
+        ))}
+      </div>
+      {kind === "naechte" && (
+        <div role="group" aria-label="Nacht der Woche" className="scroll-thin mt-2 flex gap-1 overflow-x-auto">
+          {[0, 1, 2, 3, 4, 5].map((d) => (
+            <button key={d} aria-pressed={wd === d} onClick={() => setWd(d)} className={`shrink-0 rounded-md border px-2.5 py-1.5 text-[12.5px] ${wd === d ? "border-white/40 bg-white/[0.08] text-fg" : "border-line text-muted hover:text-fg"}`}>
+              {d === 0 ? "alle Nächte" : `${WEEKDAYS_SHORT[d - 1]} → ${WEEKDAYS_SHORT[d % 7]}`}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mt-1.5 text-[12.5px] text-muted">{PERIOD_HINT[kind]}</p>
+      <label className="mt-1.5 inline-flex items-center gap-2 text-[12.5px] text-muted">
+        <input type="checkbox" checked={hideShort} onChange={(e) => setHideShort(e.target.checked)} className="h-4 w-4 accent-[#c4a7ff]" />
+        kurze Aufenthalte unter 2 Stunden ausblenden
+      </label>
+
+      {periods.length === 0 ? (
+        <p className="mt-2 rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-muted">Im gewählten Zeitraum liegt noch kein solcher Tag.</p>
+      ) : (
+        <ul className="mt-2 space-y-2">
+          {periods.map((pd) => (
+            <li key={pd.day} className="rounded-lg border border-line">
+              <div className="flex items-baseline justify-between gap-2 border-b border-line bg-raised px-3 py-2">
+                <span className="tnum text-[14px] font-semibold">{periodTitle(kind, pd)}</span>
+                <span className="text-[12.5px] text-muted">
+                  {pd.trains.length === 0 ? "kein Zug erkannt" : `${pd.trains.length} ${pd.trains.length === 1 ? "Zug" : "Züge"}`}
+                  {kind === "wochenende" && pd.trains.some((t) => t.allSunday) && ` · ${pd.trains.filter((t) => t.allSunday).length} den ganzen Sonntag`}
+                </span>
+              </div>
+              {pd.trains.length > 0 && (
+                <ul className="divide-y divide-[var(--line)]">
+                  {pd.trains.map((t) => {
+                    const same = t.stays.every((x) => x.start === t.stays[0].start && x.end === t.stays[0].end && x.endKind === t.stays[0].endKind);
+                    const rows = same ? [t.stays] : t.stays.map((x) => [x]);
+                    return (
+                      <li key={t.key} className="px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+                          <span className="tnum font-semibold">{t.train ? `Zug ${t.train}` : "Zug ?"}</span>
+                          <LineBadge id={t.line} {...lineStyle(t.line)} size="sm" />
+                          {t.stays.length > 1 && <span className="text-[11.5px] text-faint">{t.stays.length === 2 ? "Doppelzug" : `${t.stays.length} Teile`}, getrennt abgeholt</span>}
+                          {t.allSunday && (
+                            <span className="rounded px-1.5 py-px text-[11px] font-medium" style={{ background: `${C.recur}22`, color: C.recur }}>
+                              stand den ganzen Sonntag
+                            </span>
+                          )}
+                        </div>
+                        {rows.map((group) => {
+                          const x = group[0];
+                          return (
+                            <button
+                              key={x.key}
+                              onClick={() => select(x.key)}
+                              className="mt-1 grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 rounded-md px-1.5 py-1 text-left hover:bg-white/[0.05]"
+                              style={blockRing(false, group.some((g) => g.key === selected))}
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate text-[12.5px]"><Vehicles ids={group.flatMap((g) => g.vehicles)} marks={marks} link={false} /></span>
+                                <span className="tnum block text-[13.5px]">
+                                  <span className="text-faint">abgestellt </span>
+                                  <b>{startText(x)}</b>
+                                  <span className="text-faint"> · {x.endKind === "exact" ? "losgefahren " : ""}</span>
+                                  <b>{endText(x, now)}</b>
+                                </span>
+                              </span>
+                              <span className="tnum text-[13px] font-medium">{durationText(x, now)}</span>
+                            </button>
+                          );
+                        })}
+                        <WindowBar pd={pd} kind={kind} stays={t.stays} now={now} />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-1.5 text-[12px] text-faint">
+        Doppelzüge stehen als ein Zug da. „spätestens“: Die Abfahrt wurde nicht gelesen, der Zug wurde aber zu dieser Zeit woanders wieder gesehen. „kein Zug erkannt“ heißt nicht sicher leer: Ohne Scans entsteht kein Eintrag.
+      </p>
+    </section>
+  );
+}
+
+/** schmaler Balken über das Fenster: wann der Zug in dieser Nacht bzw. an diesem Wochenende dort stand */
+function WindowBar({ pd, kind, stays, now }: { pd: Period; kind: PeriodKind; stays: Stay[]; now: number }) {
+  const [a, b] = periodWindow(kind, pd.day);
+  const pct = (t: number) => `${(Math.min(Math.max(t, a), b) - a) / (b - a) * 100}%`;
+  const ticks: number[] = [];
+  for (let t = dayStart(pd.day); t <= b; t += 6 * 3_600_000) if (t >= a) ticks.push(t);
+  return (
+    <div aria-hidden className="relative mx-1.5 mt-1.5 h-2 rounded-full bg-white/[0.05]">
+      {ticks.map((t) => (
+        <span key={t} className="absolute inset-y-0 border-l border-line" style={{ left: pct(t) }} />
+      ))}
+      {stays.map((s) => {
+        const end = s.end ?? (s.endKind === "ongoing" ? now : s.start);
+        return <span key={s.key} className="absolute inset-y-0 rounded-full" style={{ left: pct(s.start), width: `max(4px, calc(${pct(end)} - ${pct(s.start)}))`, background: blockBackground(s) }} />;
+      })}
+    </div>
+  );
+}
