@@ -9,7 +9,8 @@ import { searchVehicle, type VehicleSearchResult } from "@/lib/api";
 import { vehicleStatusLabel } from "@/lib/parking";
 import { byStart, type Stay } from "@/lib/stablingModel";
 import { fmtDateTime, fmtRelative, fmtTime } from "@/lib/time";
-import { C, durationText, endText, MarkButton, startText, STATUS, statusOf, Swatch, TransferMark, type ViewProps } from "./shared";
+import type { Marks } from "@/hooks/useStablingUser";
+import { C, durationText, endText, MarkButton, startText, STATUS, statusOf, Swatch, TransferMark } from "./shared";
 
 const FRESH_MS = 20 * 60_000;
 const REFRESH_MS = 60_000;
@@ -17,8 +18,7 @@ const SHOW_STAYS = 4;
 
 type Info = { r: VehicleSearchResult | null; error: string | null; at: number };
 
-export function MarkedView(p: ViewProps) {
-  const { marks, allStays, now, select, selected } = p;
+export function MarkedView({ marks, allStays, now }: { marks: Marks; allStays: Stay[]; now: number }) {
   const ids = [...marks.ids].sort((a, b) => a.localeCompare(b, "de"));
   const [info, setInfo] = useState<Map<string, Info>>(() => new Map());
   const [add, setAdd] = useState("");
@@ -71,13 +71,13 @@ export function MarkedView(p: ViewProps) {
           ★ Markieren
         </button>
         {addMsg && <span role="alert" className="text-[12.5px] text-bad">{addMsg}</span>}
-        <span className="text-[12px] text-faint sm:ml-auto">Markieren geht auch mit einem Klick auf ☆ in Details und Protokoll.</span>
+        <span className="text-[12px] text-faint sm:ml-auto">Markieren geht auch mit einem Klick auf ein Fahrzeug unter „Standorte“.</span>
       </form>
 
       {!marks.loaded && <p className="text-[13px] text-faint">Markierungen werden geladen …</p>}
       {marks.loaded && ids.length === 0 && (
         <p className="rounded-lg border border-line px-5 py-8 text-center text-[13px] text-muted">
-          Noch kein Fahrzeug markiert. Markierte Fahrzeuge erscheinen in Woche, Tag, Nacht, Protokoll, Analyse und auf der Karte mit <span style={{ color: C.marked }}>★</span>.
+          Noch kein Fahrzeug markiert. Markierte Fahrzeuge erscheinen unter „Standorte“ und auf der Karte mit <span style={{ color: C.marked }}>★</span>.
         </p>
       )}
 
@@ -94,13 +94,13 @@ export function MarkedView(p: ViewProps) {
               </div>
               <div className="px-4 py-3 text-[13px]">
                 <Whereabouts info={info.get(id)} stays={stays} now={now} />
-                <h3 className="mt-3 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Letzte Abstellungen (Woche und Vorwoche)</h3>
+                <h3 className="mt-3 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Letzte Abstellungen (30 Tage)</h3>
                 {stays.length === 0 ? (
                   <p className="mt-1 text-[12.5px] text-muted">Keine Abstellung im Protokoll dieses Zeitraums.</p>
                 ) : (
                   <ul className="mt-1 divide-y divide-[var(--line)]">
                     {stays.slice(0, SHOW_STAYS).map((s) => (
-                      <StayLine key={s.key} s={s} now={now} on={selected === s.key} onClick={() => select(selected === s.key ? null : s.key)} />
+                      <StayLine key={s.key} s={s} now={now} />
                     ))}
                   </ul>
                 )}
@@ -114,11 +114,11 @@ export function MarkedView(p: ViewProps) {
   );
 }
 
-function StayLine({ s, now, on, onClick }: { s: Stay; now: number; on: boolean; onClick: () => void }) {
+function StayLine({ s, now }: { s: Stay; now: number }) {
   const st = statusOf(s);
   return (
     <li>
-      <button onClick={onClick} aria-pressed={on} className={`flex w-full items-start gap-2 py-2 text-left hover:bg-white/[0.035] ${on ? "bg-white/[0.07]" : ""}`}>
+      <div className="flex w-full items-start gap-2 py-2">
         <Swatch status={st} className="mt-1.5 h-2.5 w-3" />
         <span className="min-w-0 flex-1">
           <span className="font-medium">
@@ -130,7 +130,7 @@ function StayLine({ s, now, on, onClick }: { s: Stay; now: number; on: boolean; 
           </span>
         </span>
         <span className="tnum shrink-0 text-[12px] text-muted" title={STATUS[st].hint}>{durationText(s, now)}</span>
-      </button>
+      </div>
     </li>
   );
 }

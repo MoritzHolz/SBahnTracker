@@ -115,30 +115,61 @@ describe("Besuchstipps zusammenfassen", () => {
 });
 
 describe("Nacht für Nacht an einem Standort", () => {
-  it("ordnet Abstellungen der Nacht, dem Samstag und dem Wochenende zu; Doppelzug einmal", async () => {
-    const { stationPeriods } = await import("./stablingProfile");
-    const hb = [
-      // Do 17.12. → Fr 18.12.: Doppelzug 7177, getrennt abgeholt, und ein zweiter Zug
-      E("Herrenberg", "2026-12-17T23:46", "2026-12-18T05:12", ["423 323"], { train_number: "7177", service_date: "2026-12-17" }),
-      E("Herrenberg", "2026-12-17T23:46", "2026-12-18T07:40", ["423 344"], { train_number: "7177", service_date: "2026-12-17" }),
-      E("Herrenberg", "2026-12-18T00:14", "2026-12-18T04:50", ["430 057"], { train_number: "7179", service_date: "2026-12-17" }),
-      // Sa 19.12. 20:10 abgestellt, steht den ganzen Sonntag, Mo 21.12. 04:30 los
-      E("Herrenberg", "2026-12-19T20:10", "2026-12-21T04:30", ["430 101"], { train_number: "7191", service_date: "2026-12-19" }),
-      // Fr → Sa nach Mitternacht (Betriebstag Freitag): zählt zur Nacht, nicht zum Samstag
-      E("Herrenberg", "2026-12-19T01:19", "2026-12-19T05:16", ["430 016"], { train_number: "7179", service_date: "2026-12-18" }),
-      // Sa 19.12. mittags kurz
-      E("Herrenberg", "2026-12-19T11:00", "2026-12-19T13:00", ["430 202"], { train_number: "7150", service_date: "2026-12-19" }),
-    ];
-    const now = Date.parse(Z("2026-12-21T12:00"));
-    const from = Date.parse(Z("2026-12-15T00:00"));
-    const nights = stationPeriods(toStays(hb), "naechte", from, now);
-    const thu = nights.find((n) => n.day === "2026-12-17")!;
-    expect(thu.trains.map((t) => [t.train, t.stays.length])).toEqual([["7177", 2], ["7179", 1]]);
+  const hb = [
+    // Do 17.12. → Fr 18.12.: Doppelzug 7177, getrennt abgeholt, und ein zweiter Zug
+    E("Herrenberg", "2026-12-17T23:46", "2026-12-18T05:12", ["423 323"], { train_number: "7177", service_date: "2026-12-17" }),
+    E("Herrenberg", "2026-12-17T23:46", "2026-12-18T07:40", ["423 344"], { train_number: "7177", service_date: "2026-12-17" }),
+    E("Herrenberg", "2026-12-18T00:14", "2026-12-18T04:50", ["430 057"], { train_number: "7179", service_date: "2026-12-17" }),
+    // Fr → Sa nach Mitternacht (Betriebstag Freitag): zählt zur Nacht, nicht zum Samstag
+    E("Herrenberg", "2026-12-19T01:19", "2026-12-19T05:16", ["430 016"], { train_number: "7179", service_date: "2026-12-18" }),
+    // Sa 19.12. mittags kurz: Samstag und tagsüber, aber kein Wochenend-Aufenthalt
+    E("Herrenberg", "2026-12-19T11:00", "2026-12-19T13:00", ["430 202"], { train_number: "7150", service_date: "2026-12-19" }),
+    // Sa abgestellt, ganzen Sonntag da, Mo weiter
+    E("Herrenberg", "2026-12-19T20:10", "2026-12-21T04:30", ["430 101"], { train_number: "7191", service_date: "2026-12-19" }),
+    // Sa abgestellt, So weiter
+    E("Herrenberg", "2026-12-19T21:00", "2026-12-20T09:00", ["430 102"], { train_number: "7193", service_date: "2026-12-19" }),
+    // So abgestellt, Mo weiter
+    E("Herrenberg", "2026-12-20T22:00", "2026-12-21T05:00", ["430 103"], { train_number: "7195", service_date: "2026-12-20" }),
+    // Sa abgestellt, nur „spätestens Mo“ bekannt
+    E("Herrenberg", "2026-12-19T22:00", null, ["430 104"], { train_number: "7197", service_date: "2026-12-19", state: "seen_again", seen_again_at: Z("2026-12-21T07:00") }),
+    // Mi tagsüber 09:00–15:00 (Schwabstraße-artig) und eine, die über Nacht blieb
+    E("Herrenberg", "2026-12-16T09:00", "2026-12-16T15:00", ["430 105"], { train_number: "7120", service_date: "2026-12-16" }),
+    E("Herrenberg", "2026-12-16T16:00", "2026-12-17T05:00", ["430 106"], { train_number: "7122", service_date: "2026-12-16" }),
+  ];
+  const now = Date.parse(Z("2026-12-21T12:00"));
+  const from = Date.parse(Z("2026-12-15T00:00"));
+  const P = async (k: "naechte" | "tag" | "samstag" | "sonntag" | "wochenende") => (await import("./stablingProfile")).stationPeriods(toStays(hb), k, from, now);
+
+  it("Nächte: Doppelzug einmal, Nacht nach Betriebstag", async () => {
+    const nights = await P("naechte");
+    expect(nights.find((n) => n.day === "2026-12-17")!.trains.map((t) => [t.train, t.stays.length])).toEqual([["7177", 2], ["7179", 1]]);
     expect(nights.find((n) => n.day === "2026-12-18")!.trains.map((t) => t.train)).toEqual(["7179"]);
-    const sat = stationPeriods(toStays(hb), "samstag", from, now);
-    expect(sat[0].trains.map((t) => t.train)).toEqual(["7150", "7191"]);
-    const we = stationPeriods(toStays(hb), "wochenende", from, now);
-    // 7150 kam schon vor Samstagmittag und war wieder weg: gehört nicht zum Wochenende
-    expect(we[0].trains.map((t) => [t.train, t.allSunday])).toEqual([["7191", true]]);
+  });
+  it("Tagsüber: nur, was tagsüber kam und vor 22 Uhr wieder weg war", async () => {
+    const days = await P("tag");
+    expect(days.find((d) => d.day === "2026-12-16")!.trains.map((t) => t.train)).toEqual(["7120"]);
+    expect(days.find((d) => d.day === "2026-12-19")!.trains.map((t) => t.train)).toEqual(["7150"]);
+  });
+  it("Samstag und Sonntag nach Betriebstag", async () => {
+    expect((await P("samstag"))[0].trains.map((t) => t.train)).toEqual(["7150", "7191", "7193", "7197"]);
+    expect((await P("sonntag"))[0].trains.map((t) => t.train)).toEqual(["7195"]);
+  });
+  it("Wochenende: nach Abstell- und Abfahrtstag gruppiert, Unsicheres extra", async () => {
+    const [we] = await P("wochenende");
+    expect(we.groups!.map((g) => [g.id, g.trains.map((t) => t.train)])).toEqual([
+      ["sa-mo", ["7191"]],
+      ["sa-so", ["7193"]],
+      ["so-mo", ["7195"]],
+      ["unklar", ["7197"]],
+    ]);
+  });
+});
+
+describe("Zugköpfe", () => {
+  it("nennt beide Endwagen", async () => {
+    const { unitHeads } = await import("./trips");
+    expect(unitHeads("430 059")).toEqual(["430 059", "430 559"]);
+    expect(unitHeads("423 310")).toEqual(["423 310", "423 810"]);
+    expect(unitHeads("abc")).toBeNull();
   });
 });

@@ -149,6 +149,17 @@ export function unitNumber(input: string): string | null {
   return `${type} ${String(Number(n.slice(4)) % 500).padStart(3, "0")}`;
 }
 
+/**
+ * Beide Endwagen (Zugköpfe) eines Triebzugs: 430 059 → 430 059 und 430 559, 423 310 → 423 310 und 423 810.
+ * An den Köpfen steht oft nur die zweite Nummer; welcher Kopf vorne war, ist nicht bekannt.
+ */
+export function unitHeads(unit: string): [string, string] | null {
+  const m = unit.trim().match(/^(423|430) (\d{3})$/);
+  if (!m) return null;
+  const n = Number(m[2]) % 500;
+  return [`${m[1]} ${String(n).padStart(3, "0")}`, `${m[1]} ${String(n + 500).padStart(3, "0")}`];
+}
+
 /** Zugnummer aus Eingaben wie „7172“, „S1 7172“, „S7172“ oder „Zug 7172“, sonst null. */
 export function parseTrainNumber(q: string): string | null {
   return q.trim().match(/^(?:zug(?:nummer)?\s*)?(?:s\s*\d{0,2}(?:\s+|(?=\d{4,5}$)))?(\d{4,5})$/i)?.[1] ?? null;
