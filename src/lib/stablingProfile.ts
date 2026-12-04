@@ -603,3 +603,9 @@ export function weeksBetween(from: number, now: number): string[] {
   for (let w = weekOf(dayKey(from)); w <= weekOf(dayKey(now)); w = addDays(w, 7)) out.push(w);
   return out;
 }
+
+/** Regelmäßigkeit, die zu einer gemerkten Uhrzeit passt: Fenster (± Toleranz) enthält die Minute, nächste typische Zeit zuerst */
+export function matchRegularity(regs: Regularity[], minute: number, tolMin: number): Regularity | null {
+  const fit = regs.filter((r) => minute >= r.from - tolMin && minute <= r.to + tolMin);
+  return fit.sort((a, b) => Math.abs(a.typical - minute) - Math.abs(b.typical - minute))[0] ?? null;
+}

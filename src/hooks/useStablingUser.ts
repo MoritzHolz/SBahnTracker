@@ -141,3 +141,59 @@ export function useStationNotes(): Notes {
   }, []);
   return { ...s, save, remove, reload: loadNotes };
 }
+
+// ------------------------------------------------------------------ Gemerkte Abstellzeiten
+
+export interface FavoriteTime {
+  id: number;
+  station_id: string;
+  station_name: string;
+  /** typische Ankunft in Minuten ab Mitternacht des Betriebstags */
+  minute: number;
+  tolerance: number;
+}
+
+const favTimes = store<{ list: FavoriteTime[]; loaded: boolean; error: string | null }>({ list: [], loaded: false, error: null });
+let favLoading: Promise<void> | null = null;
+
+async function loadFavTimes() {
+  const { data, error } = await getSupabase().from("favorite_times").select("id, station_id, station_name, minute, tolerance").order("station_name").order("minute");
+  if (error) return favTimes.set({ ...favTimes.get(), loaded: true, error: error.message });
+  favTimes.set({ list: (data ?? []) as FavoriteTime[], loaded: true, error: null });
+}
+
+export interface FavoriteTimes {
+  list: FavoriteTime[];
+  loaded: boolean;
+  error: string | null;
+  /** gemerkte Zeit an diesem Standort, die zu dieser Uhrzeit passt (innerhalb ihrer Toleranz) */
+  find: (station: string, minute: number) => FavoriteTime | undefined;
+  add: (f: Omit<FavoriteTime, "id">) => Promise<void>;
+  remove: (id: number) => Promise<void>;
+}
+
+export function useFavoriteTimes(): FavoriteTimes {
+  const s = useSyncExternalStore(favTimes.subscribe, favTimes.get, favTimes.get);
+  useEffect(() => {
+    favLoading ??= loadFavTimes().finally(() => setTimeout(() => (favLoading = null), 30_000));
+  }, []);
+  const add = useCallback(async (f: Omit<FavoriteTime, "id">) => {
+    const before = favTimes.get();
+    favTimes.set({ ...before, list: [...before.list, { ...f, id: -Date.now() }], error: null });
+    const { error } = await getSupabase().from("favorite_times").insert(f);
+    if (error && error.code !== "23505") favTimes.set({ ...favTimes.get(), list: before.list, error: `Zeit nicht gemerkt: ${error.message}` });
+    else await loadFavTimes();
+  }, []);
+  const remove = useCallback(async (id: number) => {
+    const before = favTimes.get();
+    favTimes.set({ ...before, list: before.list.filter((x) => x.id !== id), error: null });
+    const { error } = await getSupabase().from("favorite_times").delete().eq("id", id);
+    if (error) favTimes.set({ ...favTimes.get(), list: before.list, error: `Nicht entfernt: ${error.message}` });
+  }, []);
+  return {
+    ...s,
+    find: (station, minute) => s.list.find((x) => x.station_id === station && Math.abs(x.minute - minute) <= x.tolerance),
+    add,
+    remove,
+  };
+}

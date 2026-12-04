@@ -7,6 +7,7 @@
 import { useMemo, useState } from "react";
 import type { Marks } from "@/hooks/useStablingUser";
 import { addDays, dayStart, fmtDay } from "@/lib/stabling";
+import { fmtTime } from "@/lib/time";
 import { trainKey, weekdayOf, WEEKDAYS, WEEKDAYS_SHORT, type Stay } from "@/lib/stablingModel";
 import { periodStart, periodWindow, RANGES, stationPeriods, WEEKEND_GROUPS, type Period, type PeriodKind, type PeriodTrain, type RangeDays } from "@/lib/stablingProfile";
 import { LineBadge } from "@/components/ui/Badges";
@@ -222,7 +223,8 @@ function TrainList({ trains, pd, kind, now, marks, lineStyle }: { trains: Period
             {rows.map((group) => {
               const x = group[0];
               return (
-                <div key={x.key} className="mt-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
+                <div key={x.key}>
+                <div className="mt-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
                   <TrainOutline vehicles={group.flatMap((g) => g.vehicles)} marks={marks} color={ls.color} />
                   <div className="tnum flex min-w-0 flex-1 items-baseline justify-between gap-3 text-[13.5px] max-sm:w-full">
                     <span>
@@ -234,6 +236,8 @@ function TrainList({ trains, pd, kind, now, marks, lineStyle }: { trains: Period
                     <span className="shrink-0 text-[13px] font-medium">{durationText(x, now)}</span>
                   </div>
                 </div>
+                <Trace s={x} />
+                </div>
               );
             })}
             <WindowBar pd={pd} kind={kind} stays={t.stays} now={now} />
@@ -242,6 +246,43 @@ function TrainList({ trains, pd, kind, now, marks, lineStyle }: { trains: Period
       })}
     </ul>
   );
+}
+
+/**
+ * Woher wir das Ende kennen: bei „spätestens“ wann der Zug dort zuletzt gesehen wurde (Ankunft) und wo er wieder
+ * auftauchte, bei beobachteter Abfahrt die Fahrt, mit der er weiterfuhr.
+ */
+function Trace({ s }: { s: Stay }) {
+  const e = s.entry;
+  const next = (line?: string | null, nr?: string | null, dest?: string | null) =>
+    [line, nr ? `Zug ${nr}` : null].filter(Boolean).join(" ") + (dest ? ` nach ${dest}` : "");
+  if (s.endKind === "upper" && e.seen_again_at) {
+    const run = next(e.next_line_id, e.next_train_number, e.next_destination);
+    return (
+      <p className="tnum mt-1 rounded-md bg-white/[0.035] px-2 py-1.5 text-[12.5px] leading-relaxed text-muted">
+        
+        <span className="text-faint">zuletzt gesehen </span>
+        <b className="font-medium text-fg">{startText(s)}</b> in {s.stationName}
+        {e.arr_platform ? ` (Gleis ${e.arr_platform})` : ""}, bei der Ankunft
+        <br />
+        <span className="text-faint">wieder aufgetaucht </span>
+        <b className="font-medium text-fg">{fmtDay(Date.parse(e.seen_again_at))} {fmtTime(e.seen_again_at)}</b>
+        {e.seen_again_station ? <> in <b className="font-medium text-fg">{e.seen_again_station}</b></> : ""}
+        {run ? ` als ${run}` : ""}
+        {e.seen_again_station && e.seen_again_station !== s.stationName && <span className="block text-[11.5px] text-faint">Wann und wie er dorthin kam, wurde nicht gelesen.</span>}
+      </p>
+    );
+  }
+  if (s.endKind === "exact" && (e.dep_train_number || e.dep_destination)) {
+    return (
+      <p className="tnum mt-1 text-[12px] text-faint">
+        weiter als {next(e.dep_line_id, e.dep_train_number, e.dep_destination)}
+        {e.dep_platform ? ` (Gleis ${e.dep_platform})` : ""}
+      </p>
+    );
+  }
+  if (s.endKind === "unknown") return <p className="mt-1 text-[12px] text-faint">Abfahrt nicht gelesen und danach nicht wieder gesehen.</p>;
+  return null;
 }
 
 /** schmaler Balken über das Fenster: wann der Zug in diesem Zeitraum dort stand */

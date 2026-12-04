@@ -7,7 +7,8 @@
 import { useMemo, useState } from "react";
 import { addDays, dayKey, fmtDay } from "@/lib/stabling";
 import { WEEKDAYS, WEEKDAYS_SHORT, type Stay } from "@/lib/stablingModel";
-import { hhmm, observedDays, periodStart, regularities, weeksBetween, type Regularity } from "@/lib/stablingProfile";
+import { hhmm, matchRegularity, observedDays, periodStart, regularities, weeksBetween, type Regularity } from "@/lib/stablingProfile";
+import type { FavoriteTimes } from "@/hooks/useStablingUser";
 import { C } from "./shared";
 import { stationList, StationPicker } from "./StationView";
 
@@ -39,9 +40,10 @@ interface Props {
   now: number;
   station: string | null;
   setStation: (id: string) => void;
+  favs: FavoriteTimes;
 }
 
-export function RegularityView({ stays, loaded, now, station, setStation }: Props) {
+export function RegularityView({ stays, loaded, now, station, setStation, favs }: Props) {
   const [tol, setTol] = useState<(typeof TOLS)[number]>(30);
   const list = useMemo(() => stationList(stays), [stays]);
   const current = list.find((x) => x.id === station) ?? null;
@@ -72,6 +74,7 @@ export function RegularityView({ stays, loaded, now, station, setStation }: Prop
           <p className="text-[12.5px] text-muted">
             Zu welcher Uhrzeit hier an mehreren Tagen abgestellt wurde, egal welcher Zug. Die Tabelle zeigt je Woche und Wochentag die Ankunft. So siehst du, ob es werktags jeden Abend passiert oder zum Beispiel jeden Donnerstag. Ausgewertet: letzte {DAYS} Tage.
           </p>
+          <ReadingHelp />
 
           {main.length === 0 ? (
             <p className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-muted">
@@ -80,7 +83,7 @@ export function RegularityView({ stays, loaded, now, station, setStation }: Prop
           ) : (
             <ul className="space-y-2">
               {main.map((r) => (
-                <Card key={r.id} r={r} weeks={weeks} seen={seen} now={now} />
+                <Card key={r.id} r={r} weeks={weeks} seen={seen} now={now} fav={{ favs, station: current.id, stationName: current.name, tol }} />
               ))}
             </ul>
           )}
@@ -91,7 +94,7 @@ export function RegularityView({ stays, loaded, now, station, setStation }: Prop
               </summary>
               <ul className="space-y-2 p-2">
                 {rest.map((r) => (
-                  <Card key={r.id} r={r} weeks={weeks} seen={seen} now={now} />
+                  <Card key={r.id} r={r} weeks={weeks} seen={seen} now={now} fav={{ favs, station: current.id, stationName: current.name, tol }} />
                 ))}
               </ul>
             </details>
@@ -105,18 +108,65 @@ export function RegularityView({ stays, loaded, now, station, setStation }: Prop
   );
 }
 
-function Card({ r, weeks, seen, now }: { r: Regularity; weeks: string[]; seen: Set<string>; now: number }) {
+/** Merken einer Uhrzeit: Standort, typische Ankunft und Toleranz */
+export interface FavCtx {
+  favs: FavoriteTimes;
+  station: string;
+  stationName: string;
+  tol: number;
+}
+
+function ReadingHelp() {
+  return (
+    <details className="rounded-lg border border-line bg-raised text-[12.5px] leading-relaxed text-muted">
+      <summary className="cursor-pointer px-3 py-2 font-medium text-fg">So liest du die Analyse</summary>
+      <div className="space-y-2 px-3 pb-3">
+        <p>
+          <b className="text-fg">Jede Karte ist eine Uhrzeit</b>, zu der hier an mehreren Tagen ein Zug abgestellt wurde. Welcher Zug oder welches Fahrzeug, ist egal. Ganz oben steht die typische Ankunft, daneben die früheste und späteste.
+        </p>
+        <p>
+          <b className="text-fg">Der grüne Satz</b> sagt, wie regelmäßig es war:
+        </p>
+        <ul className="list-disc space-y-1 pl-5">
+          <li>„Werktags meistens: an 7 von 10 erfassten Werktagen“ = von den 10 Werktagen mit Scans wurde an 7 zu dieser Zeit abgestellt.</li>
+          <li>„Donnerstags in 2 von 2 Wochen“ = an beiden Donnerstagen mit Scans, an anderen Tagen nicht unbedingt.</li>
+          <li>Ohne Muster (unten eingeklappt) = mehrere Tage, aber jeder Wochentag nur einmal.</li>
+        </ul>
+        <p>
+          <b className="text-fg">Die Tabelle</b> hat eine Zeile je Woche und eine Spalte je Wochentag. Lies <b className="text-fg">eine Spalte von oben nach unten</b>: Steht zum Beispiel unter „Do“ in jeder Woche etwa 21:00, kommt donnerstags immer um diese Zeit ein Zug. Lies <b className="text-fg">eine Zeile von links nach rechts</b>: Steht dort Mo bis Fr eine ähnliche Zeit, passiert es jeden Werktag.
+        </p>
+        <ul className="list-disc space-y-1 pl-5">
+          <li><span className="rounded px-1 font-semibold text-fg" style={{ background: `${C.recur}26` }}>20:36</span> = an diesem Tag um 20:36 abgestellt, „+1“ = noch ein Zug im selben Zeitraum.</li>
+          <li>„–“ = an diesem Tag wurde gescannt, aber nichts zu dieser Zeit erkannt. Das spricht gegen eine Regel.</li>
+          <li>Leeres Feld = an diesem Tag gab es keine Scans. Das sagt nichts aus.</li>
+          <li>Grün hervorgehobene Wochentage im Kopf = dort kam es in mindestens zwei Wochen vor.</li>
+        </ul>
+        <p>
+          <b className="text-fg">„Weiter meist gegen …“</b> ist die mittlere beobachtete Abfahrt dieser Züge. <b className="text-fg">±15/30/60 min</b> legt fest, wie nah die Ankünfte beieinander liegen müssen, um als dieselbe Uhrzeit zu gelten.
+        </p>
+        <p>
+          Mit <span style={{ color: C.marked }}>☆</span> merkst du dir eine Uhrzeit. Sie steht dann unter „Favoriten“ und wird dort mit den neuesten Daten neu ausgewertet. Alles ist ein Rückblick, keine Vorhersage.
+        </p>
+      </div>
+    </details>
+  );
+}
+
+export function Card({ r, weeks, seen, now, fav }: { r: Regularity; weeks: string[]; seen: Set<string>; now: number; fav?: FavCtx }) {
   const byDay = new Map(r.hits.map((h) => [h.day, h]));
   const today = dayKey(now);
   const color = r.pattern === "vereinzelt" ? "var(--muted)" : C.recur;
   return (
     <li className="rounded-lg border border-line">
       <div className="border-b border-line bg-raised px-3 py-2">
-        <p className="text-[15px] font-semibold">
+        <p className="flex items-start gap-2 text-[15px] font-semibold">
+          <span className="min-w-0 flex-1">
           Abgestellt gegen <span className="tnum">{hhmm(r.typical)}</span> Uhr
           <span className="tnum ml-2 text-[12.5px] font-normal text-muted">
             {r.from === r.to ? arrText(r.from) : `zwischen ${hhmm(r.from)} und ${arrText(r.to)}`}
           </span>
+          </span>
+          {fav && <FavButton r={r} {...fav} />}
         </p>
         <p className="mt-0.5 text-[13px]" style={{ color }}>{sentence(r)}</p>
         {r.depart != null && (
@@ -164,5 +214,76 @@ function Card({ r, weeks, seen, now }: { r: Regularity; weeks: string[]; seen: S
         </table>
       </div>
     </li>
+  );
+}
+
+function FavButton({ r, favs, station, stationName, tol }: { r: Regularity } & FavCtx) {
+  const hit = favs.find(station, r.typical);
+  const label = hit ? `Gemerkte Zeit ${hhmm(r.typical)} Uhr entfernen` : `Zeit ${hhmm(r.typical)} Uhr in ${stationName} merken`;
+  return (
+    <button
+      type="button"
+      aria-pressed={!!hit}
+      aria-label={label}
+      title={label}
+      onClick={() => (hit ? void favs.remove(hit.id) : void favs.add({ station_id: station, station_name: stationName, minute: r.typical, tolerance: tol }))}
+      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-[12.5px] font-medium compact:h-10"
+      style={{ borderColor: hit ? `${C.marked}80` : "var(--line)", color: hit ? C.marked : "var(--muted)" }}
+    >
+      {hit ? "★ gemerkt" : "☆ merken"}
+    </button>
+  );
+}
+
+/** Favoriten: gemerkte Uhrzeiten, jedes Mal mit den neuesten Daten neu ausgewertet */
+export function FavoriteTimesSection({ stays, now, favs }: { stays: Stay[]; now: number; favs: FavoriteTimes }) {
+  const from = periodStart(now, DAYS);
+  const seen = useMemo(() => observedDays(stays, from, now), [stays, from, now]);
+  const weeks = weeksBetween(from, now);
+  return (
+    <section aria-labelledby="favt-h" className="space-y-2">
+      <h2 id="favt-h" className="text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Gemerkte Zeiten</h2>
+      {favs.error && <p role="alert" className="text-[13px] text-bad">{favs.error}</p>}
+      {!favs.loaded ? (
+        <p className="text-[13px] text-faint">Wird geladen …</p>
+      ) : favs.list.length === 0 ? (
+        <p className="rounded-lg border border-line px-4 py-5 text-center text-[13px] text-muted">
+          Noch keine Zeit gemerkt. In der „Analyse“ kannst du bei jeder Uhrzeit auf <span style={{ color: C.marked }}>☆ merken</span> tippen.
+        </p>
+      ) : (
+        <ul className="space-y-3">
+          {favs.list.map((f) => {
+            const r = matchRegularity(regularities(stays, f.station_id, from, now, f.tolerance), f.minute, f.tolerance);
+            return (
+              <li key={f.id}>
+                <div className="mb-1 flex items-center gap-2">
+                  <span className="text-[14px] font-semibold">
+                    {f.station_name} · gegen <span className="tnum">{hhmm(f.minute)}</span> Uhr
+                  </span>
+                  <span className="text-[12px] text-faint">±{f.tolerance} min</span>
+                  <button
+                    type="button"
+                    onClick={() => void favs.remove(f.id)}
+                    className="ml-auto h-8 rounded-md border border-line px-2 text-[12.5px] text-muted hover:text-fg compact:h-10"
+                    aria-label={`Gemerkte Zeit ${f.station_name} ${hhmm(f.minute)} Uhr entfernen`}
+                  >
+                    Entfernen
+                  </button>
+                </div>
+                {r ? (
+                  <ul>
+                    <Card r={r} weeks={weeks} seen={seen} now={now} />
+                  </ul>
+                ) : (
+                  <p className="rounded-lg border border-dashed border-line px-4 py-4 text-[13px] text-muted">
+                    In den letzten {DAYS} Tagen wurde zu dieser Zeit an höchstens einem Tag abgestellt. Kein Muster mehr erkennbar.
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

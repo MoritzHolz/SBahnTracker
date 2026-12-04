@@ -199,5 +199,8 @@ describe("Regelmäßigkeit", () => {
     // Freitag 18.12. hatte Scans (Böblingen), aber keine Abstellung um 21 Uhr
     expect(r[0].byWd[4]).toEqual({ wd: 5, hits: 1, of: 2 });
     expect(r[0].depart).toBe(23 * 60 + 30);
+    const { matchRegularity } = await import("./stablingProfile");
+    expect(matchRegularity(r, 21 * 60 + 20, 30)?.pattern).toBe("werktags");
+    expect(matchRegularity(r, 12 * 60, 30)).toBeNull();
   });
 });

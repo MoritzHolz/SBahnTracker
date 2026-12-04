@@ -8,13 +8,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MarkedView } from "@/components/stabling/MarkedView";
-import { RegularityView } from "@/components/stabling/RegularityView";
+import { FavoriteTimesSection, RegularityView } from "@/components/stabling/RegularityView";
 import { C, type LineStyleFn } from "@/components/stabling/shared";
 import { PERIOD_TABS, stationList, StationView } from "@/components/stabling/StationView";
 import { DataBadge } from "@/components/ui/Badges";
 import { useNow } from "@/hooks/useLiveData";
 import { useScannerStatus } from "@/hooks/useScanner";
-import { useMarks } from "@/hooks/useStablingUser";
+import { useFavoriteTimes, useMarks } from "@/hooks/useStablingUser";
 import { fetchLines, lineColor, lineTextColor, type Line } from "@/lib/api";
 import { fetchStablingRecent, type StablingEntry } from "@/lib/stabling";
 import { toStays } from "@/lib/stablingModel";
@@ -56,6 +56,7 @@ export function StablingPanel() {
   const [lines, setLines] = useState<Map<string, Line>>(() => new Map());
   const { status: scanner } = useScannerStatus(60_000);
   const marks = useMarks();
+  const favs = useFavoriteTimes();
 
   useEffect(() => {
     let alive = true;
@@ -127,7 +128,7 @@ export function StablingPanel() {
               className={`h-9 shrink-0 whitespace-nowrap rounded px-4 text-[13.5px] compact:h-10 max-sm:flex-1 ${tab === key ? "bg-white/[0.09] font-medium text-fg" : "text-muted hover:text-fg"}`}
             >
               {label}
-              {key === "favoriten" && marks.ids.size > 0 && <span className="tnum ml-1 text-[11px]" style={{ color: C.marked }}>★{marks.ids.size}</span>}
+              {key === "favoriten" && marks.ids.size + favs.list.length > 0 && <span className="tnum ml-1 text-[11px]" style={{ color: C.marked }}>★{marks.ids.size + favs.list.length}</span>}
             </button>
           ))}
         </div>
@@ -151,9 +152,15 @@ export function StablingPanel() {
               setRange={setRange}
             />
           ) : tab === "analyse" ? (
-            <RegularityView stays={stays} loaded={recent != null} now={now} station={shown} setStation={setStation} />
+            <RegularityView stays={stays} loaded={recent != null} now={now} station={shown} setStation={setStation} favs={favs} />
           ) : (
-            <MarkedView marks={marks} allStays={stays} now={now} />
+            <div className="space-y-6">
+              <FavoriteTimesSection stays={stays} now={now} favs={favs} />
+              <section aria-labelledby="favv-h" className="space-y-2">
+                <h2 id="favv-h" className="text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Markierte Fahrzeuge</h2>
+                <MarkedView marks={marks} allStays={stays} now={now} />
+              </section>
+            </div>
           )}
         </div>
 
