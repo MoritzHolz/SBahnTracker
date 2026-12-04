@@ -49,6 +49,34 @@ export function stationList(stays: Stay[]): { id: string; name: string; n: numbe
   return [...m.values()].map((x) => ({ id: x.id, name: x.name, n: x.trains.size })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, "de"));
 }
 
+/** Standort-Auswahl als Knöpfe, häufigste zuerst (auch in der Analyse) */
+export function StationPicker({ list, loaded, station, setStation }: { list: { id: string; name: string; n: number }[]; loaded: boolean; station: string | null; setStation: (id: string) => void }) {
+  return (
+    <section aria-labelledby="orte-h">
+      <h2 id="orte-h" className="text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Standort wählen</h2>
+      {!loaded ? (
+        <p className="mt-2 text-[13px] text-faint">Abstellungen werden geladen …</p>
+      ) : list.length === 0 ? (
+        <p className="mt-2 text-[13px] text-muted">In den letzten 30 Tagen wurde keine Abstellung erkannt.</p>
+      ) : (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {list.map((x) => (
+            <button
+              key={x.id}
+              aria-pressed={x.id === station}
+              onClick={() => setStation(x.id)}
+              className={`rounded-md border px-2.5 py-1.5 text-[13px] compact:py-2 ${x.id === station ? "border-white/40 bg-white/[0.1] font-medium text-fg" : "border-line text-muted hover:text-fg"}`}
+            >
+              {x.name}
+              <span className="tnum ml-1.5 text-[11.5px] text-faint" title="Züge in den letzten 30 Tagen">{x.n}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 interface Props {
   stays: Stay[];
   loaded: boolean;
@@ -71,28 +99,7 @@ export function StationView(p: Props) {
 
   return (
     <div className="space-y-4">
-      <section aria-labelledby="orte-h">
-        <h2 id="orte-h" className="text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Standort wählen</h2>
-        {!loaded ? (
-          <p className="mt-2 text-[13px] text-faint">Abstellungen werden geladen …</p>
-        ) : list.length === 0 ? (
-          <p className="mt-2 text-[13px] text-muted">In den letzten 30 Tagen wurde keine Abstellung erkannt.</p>
-        ) : (
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {list.map((x) => (
-              <button
-                key={x.id}
-                aria-pressed={x.id === station}
-                onClick={() => setStation(x.id)}
-                className={`rounded-md border px-2.5 py-1.5 text-[13px] compact:py-2 ${x.id === station ? "border-white/40 bg-white/[0.1] font-medium text-fg" : "border-line text-muted hover:text-fg"}`}
-              >
-                {x.name}
-                <span className="tnum ml-1.5 text-[11.5px] text-faint" title="Züge in den letzten 30 Tagen">{x.n}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
+      <StationPicker list={list} loaded={loaded} station={station} setStation={setStation} />
 
       {current && (
         <section aria-labelledby="zeit-h" className="space-y-2">

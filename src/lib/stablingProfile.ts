@@ -6,8 +6,8 @@
  * bleiben bei Dauer und Anwesenheit außen vor. Ohne Scans entsteht kein Eintrag; „nicht gesehen“ heißt nicht „nicht da“.
  * Ein Besuchstipp ist eine Auswertung der Vergangenheit, keine Vorhersage.
  */
-import { addDays, dayKey, dayStart, FIRST_WEEK } from "./stabling";
-import { type Stay, weekdayOf, WEEKDAYS } from "./stablingModel";
+import { addDays, dayKey, dayStart, FIRST_WEEK, weekOf } from "./stabling";
+import { trainKey, type Stay, weekdayOf, WEEKDAYS } from "./stablingModel";
 import { unitNumber } from "./trips";
 
 const MIN = 60_000;
@@ -487,5 +487,119 @@ export function stationPeriods(stays: Stay[], kind: PeriodKind, from: number, no
     );
     out.push({ day: d, from: a, to: b, trains: groupTrains(hits) });
   }
+  return out;
+}
+
+// ------------------------------------------------------------------ Regelmäßigkeit (Analyse)
+
+export interface RegHit {
+  /** Betriebstag */
+  day: string;
+  /** Ankunft in Minuten ab Mitternacht des Betriebstags (nach Mitternacht > 1440) */
+  m: number;
+  /** weitere Züge im selben Zeitfenster an diesem Tag */
+  more: number;
+  train: string | null;
+  stay: Stay;
+}
+
+export interface Regularity {
+  id: string;
+  /** früheste, typische (Median) und späteste Ankunft im Fenster */
+  from: number;
+  typical: number;
+  to: number;
+  /** je Betriebstag ein Treffer, nach Tag sortiert */
+  hits: RegHit[];
+  /** je Wochentag (1 = Montag): Tage mit Treffer und Tage mit Scans */
+  byWd: { wd: number; hits: number; of: number }[];
+  /** typische Weiterfahrt (Median der beobachteten Abfahrten), Minuten ab Mitternacht des Betriebstags */
+  depart: number | null;
+  departSeen: number;
+  pattern: "werktags" | "wochentage" | "vereinzelt";
+  /** Wochentage mit mindestens zwei Treffern */
+  wds: number[];
+}
+
+/** Betriebstag: Fahrten nach Mitternacht gehören zum Vortag */
+const opDay = (s: Stay) => s.entry.service_date || dayKey(s.start);
+
+/** Tage (Betriebstage), an denen überhaupt etwas erfasst wurde: nur dort kann ein fehlender Treffer etwas bedeuten */
+export function observedDays(all: Stay[], from: number, now: number): Set<string> {
+  return new Set(all.filter((s) => s.start >= from && s.start <= now).map(opDay));
+}
+
+/**
+ * Regelmäßige Abstellungen an einem Standort: Ankünfte zu ähnlicher Uhrzeit (Fenster höchstens 2 × Toleranz)
+ * an mehreren Tagen. Zug- und Fahrzeugnummer spielen keine Rolle, ein Doppelzug zählt einmal.
+ * „werktags“: an mindestens 4 verschiedenen Werktagen und an mindestens 60 % der erfassten Werktage.
+ * „wochentage“: an einzelnen Wochentagen in mindestens zwei Wochen (z. B. jeden Donnerstag).
+ */
+export function regularities(all: Stay[], station: string, from: number, now: number, tolMin: number): Regularity[] {
+  const seen = observedDays(all, from, now);
+  const first = new Map<string, Stay>();
+  for (const s of all) {
+    if (s.station !== station || s.startKind !== "exact" || s.start < from || s.start > now) continue;
+    const k = trainKey(s);
+    const x = first.get(k);
+    if (!x || s.start < x.start) first.set(k, s);
+  }
+  const pts = [...first.values()]
+    .map((s) => ({ s, day: opDay(s), m: Math.round((s.start - dayStart(opDay(s))) / MIN) }))
+    .sort((a, b) => a.m - b.m || a.s.start - b.s.start);
+  const out: Regularity[] = [];
+  let cur: typeof pts = [];
+  const flush = () => {
+    const days = new Map<string, RegHit>();
+    for (const p of [...cur].sort((a, b) => a.s.start - b.s.start)) {
+      const h = days.get(p.day);
+      if (h) h.more++;
+      else days.set(p.day, { day: p.day, m: p.m, more: 0, train: p.s.entry.train_number || null, stay: p.s });
+    }
+    cur = [];
+    if (days.size < 2) return;
+    const hits = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
+    const ms = hits.map((h) => h.m).sort((a, b) => a - b);
+    const byWd = [1, 2, 3, 4, 5, 6, 7].map((wd) => ({
+      wd,
+      hits: hits.filter((h) => weekdayOf(h.day) === wd).length,
+      of: [...seen].filter((d) => weekdayOf(d) === wd).length,
+    }));
+    const work = byWd.slice(0, 5);
+    const workHits = work.reduce((n, x) => n + x.hits, 0);
+    const workOf = work.reduce((n, x) => n + x.of, 0);
+    const wds = byWd.filter((x) => x.hits >= 2).map((x) => x.wd);
+    const pattern = work.filter((x) => x.hits > 0).length >= 4 && workOf > 0 && workHits / workOf >= 0.6 ? "werktags" : wds.length ? "wochentage" : "vereinzelt";
+    const deps = hits
+      .map((h) => h.stay)
+      .filter((s) => s.endKind === "exact")
+      .map((s) => Math.round((s.end! - dayStart(opDay(s))) / MIN))
+      .sort((a, b) => a - b);
+    out.push({
+      id: `${station}@${ms[0]}`,
+      from: ms[0],
+      typical: ms[Math.floor((ms.length - 1) / 2)],
+      to: ms[ms.length - 1],
+      hits,
+      byWd,
+      depart: deps.length ? deps[Math.floor((deps.length - 1) / 2)] : null,
+      departSeen: deps.length,
+      pattern,
+      wds,
+    });
+  };
+  for (const p of pts) {
+    if (cur.length && p.m - cur[0].m > 2 * tolMin) flush();
+    cur.push(p);
+  }
+  flush();
+  const rank = { werktags: 0, wochentage: 1, vereinzelt: 2 };
+  return out.sort((a, b) => rank[a.pattern] - rank[b.pattern] || b.hits.length - a.hits.length || a.typical - b.typical);
+}
+
+/** Wochen (Montage) von „from“ bis „now“, neueste zuletzt */
+export function weeksBetween(from: number, now: number): string[] {
+  const out: string[] = [];
+  for (let w = weekOf(dayKey(from)); w <= weekOf(dayKey(now)); w = addDays(w, 7)) out.push(w);
   return out;
 }

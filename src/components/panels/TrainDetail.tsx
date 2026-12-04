@@ -1,12 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { DataBadge, Delay, Kv, LineBadge, Platform } from "@/components/ui/Badges";
 import type { TripStop } from "@/lib/api";
 import { DEFAULT_TRAIN_LENGTH_M, positionQuality, QUALITY_LABEL, trainLengthM, type Track } from "@/lib/position";
 import { MISSING_LABEL, QUALITY_TEXT, webSeenState, type ScannerStatus } from "@/lib/scanner";
 import { delayMinutes, fmtRelative, fmtTime } from "@/lib/time";
+import { TrainOutline } from "@/components/stabling/TrainOutline";
 import { ReportFormation } from "./ReportFormation";
 import {
   bahnExpertUrl,
@@ -293,24 +293,12 @@ export function TrainDetail({ summary: s, track, lineStyle, scanner, now, follow
           </h3>
           {vehicles.length > 0 ? (
             <div>
-              <div className="flex flex-wrap items-center gap-1">
-                {vehicles.map((v, i) => (
-                  <span key={`${v}-${i}`} className="flex items-center gap-1">
-                    {i > 0 && <span className="text-faint">·</span>}
-                    <Link
-                      href={`/fahrzeuge?q=${encodeURIComponent(v)}`}
-                      className="tnum rounded border border-line px-1.5 py-0.5 text-[12.5px] hover:border-[var(--line-strong)] compact:flex compact:h-10 compact:items-center compact:px-3 compact:text-[14px]"
-                      title={`Fahrtenbuch von ${v}`}
-                    >
-                      {v}
-                    </Link>
-                  </span>
-                ))}
-              </div>
+              <TrainOutline vehicles={vehicles} color={lineStyle.color} />
               <p className="mt-1.5 text-[11px] text-faint">
                 {manualFormation ? "gemeldet" : "erfasst"} {fmtTime(t.formation?.observed_at)}
                 {t.formation?.station_name ? ` an ${t.formation.station_name}` : ""}
                 {manualFormation ? " (manuell)" : ` (${t.formation?.source})`}
+                {" "}· An jedem Ende steht die Nummer des Zugkopfs, welcher vorne fährt, ist nicht bekannt.
               </p>
             </div>
           ) : (

@@ -173,3 +173,31 @@ describe("Zugköpfe", () => {
     expect(unitHeads("abc")).toBeNull();
   });
 });
+
+describe("Regelmäßigkeit", () => {
+  const D = (d: string, t: string, train: string, extra: Partial<Record<string, unknown>> = {}) =>
+    E("Herrenberg", `${d}T${t}`, `${d}T23:30`, [`430 ${train.slice(-3)}`], { train_number: train, service_date: d, ...extra });
+  const stays = [
+    // Mo–Fr jeden Abend gegen 21 Uhr (eine Woche komplett, nächste Woche Mo–Do)
+    ...["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"].map((d, i) => D(d, i % 2 ? "21:05" : "20:55", `71${String(i).padStart(2, "0")}`)),
+    // nur donnerstags gegen 15 Uhr
+    D("2026-12-10", "15:02", "7300"),
+    D("2026-12-17", "14:58", "7301"),
+    // einmalig 10 Uhr
+    D("2026-12-09", "10:00", "7400"),
+    // anderer Standort: zählt nur als Tag mit Scans
+    E("Böblingen", "2026-12-18T12:00", null, ["430 999"], { train_number: "7500", service_date: "2026-12-18" }),
+  ];
+  it("erkennt werktags und einzelne Wochentage", async () => {
+    const { regularities } = await import("./stablingProfile");
+    const now = Date.parse(Z("2026-12-18T23:00"));
+    const r = regularities(toStays(stays), "Herrenberg", Date.parse(Z("2026-12-07T00:00")), now, 30);
+    expect(r.map((x) => [x.pattern, x.hits.length, x.wds])).toEqual([
+      ["werktags", 9, [1, 2, 3, 4]],
+      ["wochentage", 2, [4]],
+    ]);
+    // Freitag 18.12. hatte Scans (Böblingen), aber keine Abstellung um 21 Uhr
+    expect(r[0].byWd[4]).toEqual({ wd: 5, hits: 1, of: 2 });
+    expect(r[0].depart).toBe(23 * 60 + 30);
+  });
+});

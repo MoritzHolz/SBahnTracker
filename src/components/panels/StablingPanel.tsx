@@ -3,11 +3,12 @@
 /**
  * Abstellungen: zwei Ansichten auf dieselben Daten der letzten 30 Tage.
  * „Standorte“ zeigt je Abstellort Nacht für Nacht, tagsüber, Samstag, Sonntag und Wochenende,
- * „Favoriten“ die markierten Fahrzeuge.
+ * „Analyse“ regelmäßige Abstellzeiten, „Favoriten“ die markierten Fahrzeuge.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MarkedView } from "@/components/stabling/MarkedView";
+import { RegularityView } from "@/components/stabling/RegularityView";
 import { C, type LineStyleFn } from "@/components/stabling/shared";
 import { PERIOD_TABS, stationList, StationView } from "@/components/stabling/StationView";
 import { DataBadge } from "@/components/ui/Badges";
@@ -23,9 +24,10 @@ import { AppNav } from "./StatusBar";
 
 const REFRESH_MS = 5 * 60_000;
 
-type Tab = "standorte" | "favoriten";
+type Tab = "standorte" | "analyse" | "favoriten";
 const TABS: [Tab, string][] = [
   ["standorte", "Standorte"],
+  ["analyse", "Analyse"],
   ["favoriten", "Favoriten"],
 ];
 
@@ -33,7 +35,8 @@ const TABS: [Tab, string][] = [
 function readUrl() {
   if (typeof window === "undefined") return {};
   const q = new URLSearchParams(window.location.search);
-  const tab = q.get("ansicht") === "favoriten" ? ("favoriten" as const) : undefined;
+  const a = q.get("ansicht");
+  const tab = TABS.find(([k]) => k === a)?.[0];
   const t = Number(q.get("tage"));
   const range = (RANGES as readonly number[]).includes(t) ? (t as RangeDays) : undefined;
   const z = q.get("zeit");
@@ -86,8 +89,8 @@ export function StablingPanel() {
   useEffect(() => {
     const q = new URLSearchParams();
     q.set("ansicht", tab);
+    if (station && tab !== "favoriten") q.set("ort", station);
     if (tab === "standorte") {
-      if (station) q.set("ort", station);
       q.set("zeit", kind);
       q.set("tage", String(range));
     }
@@ -147,6 +150,8 @@ export function StablingPanel() {
               range={range}
               setRange={setRange}
             />
+          ) : tab === "analyse" ? (
+            <RegularityView stays={stays} loaded={recent != null} now={now} station={shown} setStation={setStation} />
           ) : (
             <MarkedView marks={marks} allStays={stays} now={now} />
           )}
@@ -158,6 +163,7 @@ export function StablingPanel() {
             <li>Ein Eintrag entsteht, wenn ein gelesener Zug 45 min nach der Ankunft in keiner gelesenen Abfahrt auftaucht. An der Schwabstraße gilt das nach 15 min und nur für Abfahrten vom Gegengleis.</li>
             <li>Zeiten stammen aus Fahrplan und Echtzeit. Abgestellt heißt: Ende der letzten Fahrt. Wurde die nächste Fahrt an einem anderen Bahnhof gelesen, bleibt die Abfahrt unbekannt und es steht „spätestens“ da.</li>
             <li>Nächte, Samstag und Sonntag zählen nach Betriebstag: Fahrten nach Mitternacht gehören noch zum Vortag.</li>
+            <li>Analyse: Ankünfte am selben Standort zu ähnlicher Uhrzeit an mehreren Tagen, egal welcher Zug. „Werktags“ heißt an mindestens 60 % der erfassten Werktage, verteilt auf mindestens vier Wochentage. Tage ohne Scans zählen nicht mit.</li>
             <li>Im Umriss stehen beide Zugköpfe einer Einheit (z. B. 430 059 und 430 559). Welcher vorne war, wird nicht gelesen.</li>
             <li>Nicht enthalten: Züge, die nach 48 h (Schwabstraße 60 min) automatisch nach Plochingen verschoben wurden. Ohne Scans entsteht kein Eintrag. Lücken in der Nacht schließt der Zeitplan im <Link href="/scanner" className="text-fg underline decoration-white/30 underline-offset-2">Scanner</Link>.</li>
           </ul>
